@@ -508,7 +508,7 @@ body {
   <!-- ── Header ── -->
   <header class="header">
     <h1>Assay Proof Pack Verifier</h1>
-    <p class="subtitle">Verify an Assay proof pack in your browser. Check integrity, signature validity, freshness, and claim status. Reviewer packets currently require <code>assay reviewer verify</code>. Nothing is uploaded.</p>
+    <p class="subtitle">Verify an Assay proof pack in your browser. Check integrity, signature validity and freshness. Claim results come from the signer. This page does not rerun the rules. Reviewer packets currently require <code>assay reviewer verify</code>. Nothing is uploaded.</p>
     <span class="trust-badge">Signed manifests &middot; file fingerprints &middot; deterministic canonicalization</span>
   </header>
 
@@ -1280,7 +1280,8 @@ async function verifyProofPack(fileIndex, manifestPath = 'pack_manifest.json') {
   const att = manifest.attestation || {};
   let claims = null;
   if (integrity === 'pass') {
-    claims = att.claim_check === 'FAIL' ? 'fail' : 'pass';
+    claims = att.claim_check === 'PASS' ? 'pass'
+      : att.claim_check === 'FAIL' ? 'fail' : 'not_evaluated';
   }
 
   // Map stages → checks for UI
@@ -1462,8 +1463,8 @@ async function verifyReviewerPacket(fileIndex) {
     const proofPackVerified = !proofPackResult.error && ['pass', 'hash_only'].includes(proofPackResult.integrity);
     const actualIntegrityState = proofPackVerified ? 'PASS' : 'FAIL';
     const claimPassed = verifyReport.claim_verification && typeof verifyReport.claim_verification === 'object'
-      ? !!verifyReport.claim_verification.passed
-      : attestation.claim_check !== 'FAIL';
+      ? verifyReport.claim_verification.passed === true && attestation.claim_check === 'PASS'
+      : attestation.claim_check === 'PASS';
     const actualClaimState = claimPassed ? 'PASS' : 'FAIL';
     const effectiveFreshnessState = deriveEffectiveFreshnessState(packetTime, String(settlement.expires_at || expectedExpiresAt || ''), String(proofContext.timestampEnd || packetTime), staleAfter);
     const actualRegressionState = deriveRegressionState(expectedCoverageRows, baselineState);
@@ -1866,27 +1867,28 @@ function renderResult(res) {
     verdictDetail.textContent = 'File hashes match, but the Ed25519 signature is invalid. This pack may have been re-signed by an unauthorized party.';
 
   } else if (res.integrity === 'hash_only') {
+    verdictCard.classList.add('state-hash-only');
+    verdictLabel.textContent = 'HASHES PASS';
+    verdictDetail.textContent = 'File hashes match. This browser could not verify the signature. Run assay verify-pack to check it.';
+  } else if (res.integrity === 'pass') {
+    const intact = `The pack is intact. The signature matches the supplied key for ${signer}${signerFp} (${dateStr}).`;
     if (res.claims === 'fail') {
       verdictCard.classList.add('state-honest-fail');
-      verdictLabel.textContent = 'HONEST FAIL';
-      verdictDetail.textContent = `All file hashes match. The evidence is intact, but the system violated its own declared standard. This is a sealed, unfalsifiable record of failure \u2014 it cannot be rewritten. (Ed25519 not supported in this browser; run \`assay verify-pack\` for full verification.)`;
+      verdictLabel.textContent = 'SIGNER REPORTED FAIL';
+      verdictDetail.textContent = `${intact} The signer reported a failed claim check. This page did not rerun the rules.`;
+    } else if (res.claims === 'pass') {
+      verdictCard.classList.add('state-pass');
+      verdictLabel.textContent = 'SIGNER REPORTED PASS';
+      verdictDetail.textContent = `${intact} This page did not rerun the rules or determine release readiness.`;
     } else {
       verdictCard.classList.add('state-hash-only');
-      verdictLabel.textContent = 'HASHES PASS';
-      verdictDetail.textContent = `All file hashes match but Ed25519 signature verification is not supported in this browser. For full verification: \`assay verify-pack\``;
+      verdictLabel.textContent = 'INTACT, NOT EVALUATED';
+      verdictDetail.textContent = `${intact} No recognized claim verdict is available. The evidence gives no claim approval here.`;
     }
-
   } else {
-    // integrity === 'pass'
-    if (res.claims === 'fail') {
-      verdictCard.classList.add('state-honest-fail');
-      verdictLabel.textContent = 'HONEST FAIL';
-      verdictDetail.textContent = `This evidence is authentic and untampered, but the system violated its own declared standard. This is a sealed, unfalsifiable record of failure \u2014 it cannot be rewritten.`;
-    } else {
-      verdictCard.classList.add('state-pass');
-      verdictLabel.textContent = 'VERIFICATION PASSED';
-      verdictDetail.textContent = `This evidence was signed by ${signer}${signerFp} on ${dateStr} and has not been modified. All declared standards pass.`;
-    }
+    verdictCard.classList.add('state-error');
+    verdictLabel.textContent = 'UNKNOWN';
+    verdictDetail.textContent = 'The verification result is unavailable.';
   }
 
   // Staleness
@@ -1920,23 +1922,18 @@ function renderResult(res) {
   // Pack identity
   const metaGrid = document.getElementById('metaGrid');
   metaGrid.innerHTML = '';
-  // Use live verification result for integrity/claims, not stale attestation values.
-  // The attestation records what was true at signing time; after tampering those
-  // fields are misleading. The verdict card already shows the correct state, so
-  // the identity grid must agree.
-  const liveIntegrity = res.integrity === 'tampered' ? 'FAIL'
-    : res.integrity === 'sig_invalid' ? 'FAIL'
-    : att.receipt_integrity;
-  const liveClaims = res.integrity === 'tampered' ? 'N/A'
-    : res.claims === 'fail' ? 'FAIL'
-    : att.claim_check;
+  // Only attribute claims to a signer after successful integrity verification.
+  const liveIntegrity = res.integrity === 'pass' ? 'PASS'
+    : res.integrity === 'hash_only' ? 'HASHES ONLY' : 'FAIL';
+  const liveClaims = res.integrity !== 'pass' ? 'N/A'
+    : res.claims === 'pass' ? 'PASS' : res.claims === 'fail' ? 'FAIL' : 'N/A';
 
   const fields = [
     ['Pack ID',     m.pack_id],
     ['Signer',      m.signer_id ? `${m.signer_id}${signerFp}` : null],
     ['Receipts',    att.n_receipts],
     ['Integrity',   liveIntegrity],
-    ['Claims',      liveClaims],
+    ['Signer-reported claims', liveClaims],
     ['Time range',  att.timestamp_start ? `${fmtTimestamp(att.timestamp_start)} \u2013 ${fmtTimestamp(att.timestamp_end)}` : null],
     ['Fingerprint', m.pack_root_sha256 ? m.pack_root_sha256.slice(0, 32) + '\u2026' : null],
   ];
@@ -2027,9 +2024,11 @@ function copySummary() {
   if (res.error) verdictText = 'ERROR';
   else if (res.integrity === 'tampered') verdictText = 'TAMPERED';
   else if (res.integrity === 'sig_invalid') verdictText = 'SIGNATURE INVALID';
-  else if (res.integrity === 'hash_only') verdictText = res.claims === 'fail' ? 'HONEST FAIL' : 'HASHES PASS';
-  else if (res.claims === 'fail') verdictText = 'HONEST FAIL';
-  else verdictText = 'PASS';
+  else if (res.integrity === 'hash_only') verdictText = 'HASHES PASS';
+  else if (res.integrity === 'pass') {
+    verdictText = res.claims === 'fail' ? 'SIGNER REPORTED FAIL'
+      : res.claims === 'pass' ? 'SIGNER REPORTED PASS' : 'INTACT, NOT EVALUATED';
+  }
 
   let integrityLine = 'Unknown';
   if (res.error) integrityLine = res.error;
@@ -2038,7 +2037,7 @@ function copySummary() {
   else if (res.integrity === 'hash_only') integrityLine = 'All hashes match, Ed25519 not supported in browser';
   else integrityLine = 'All hashes match, Ed25519 signature valid';
 
-  const claimsLine = res.error ? 'N/A' : (res.claims === 'fail' ? 'FAIL' : res.claims === 'pass' ? 'PASS' : 'N/A');
+  const claimsLine = res.error || res.integrity !== 'pass' ? 'N/A' : (res.claims === 'fail' ? 'FAIL' : res.claims === 'pass' ? 'PASS' : 'N/A');
   const signerLine = m.signer_id
     ? `${m.signer_id} (${(m.signer_pubkey_sha256 || '').slice(0, 8)}\u2026)`
     : (res.error ? 'N/A' : 'unknown');
@@ -2051,7 +2050,7 @@ function copySummary() {
     `Pack ID:     ${m.pack_id || 'unknown'}`,
     `Verdict:     ${verdictText}`,
     `Integrity:   ${integrityLine}`,
-    `Claims:      ${claimsLine}`,
+    `Claims:      ${claimsLine} (signer-reported only, no independent rule check)`,
     `Signer:      ${signerLine}`,
     `Receipts:    ${att.n_receipts ?? 'unknown'}`,
     `Evidence:    ${att.timestamp_start || 'unknown'}`,

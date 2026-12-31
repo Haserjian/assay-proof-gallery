@@ -1,0 +1,15 @@
+{
+  "card_id": "insurance_coverage_claim",
+  "name": "Insurance Coverage Claim",
+  "description": "Claims review must have full coverage: 10+ receipts required",
+  "claims": [
+    {
+      "claim_id": "minimum_receipt_coverage",
+      "description": "At least 10 receipts required for full claims review audit",
+      "check": "receipt_count_ge",
+      "params": {
+        "min_count": 10
+      }
+    }
+  ]
+}

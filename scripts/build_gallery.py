@@ -375,17 +375,12 @@ def build_scenario_02(scenario_dir: Path):
                 shutil.rmtree(pack_dir)
             shutil.copytree(temp_pack_dir, pack_dir)
 
-    verify = run(
-        [ASSAY_CMD, "verify-pack", str(pack_dir), "--json", "--require-claim-pass"],
-        check=False,
-        capture=True,
-    )
-    result_data = json.loads(verify.stdout) if verify.stdout.strip().startswith("{") else {}
-    integrity = "PASS" if result_data.get("passed") else result_data.get("receipt_integrity", "?")
-    print(f"  exit={verify.returncode}  integrity={integrity}  claims={result_data.get('claim_check','?')}")
+    # Keep the rules outside the signed pack so reviewers can inspect them.
+    write_insurance_runcard(scenario_dir / "coverage_claim.json")
     normalize_pack_summary(pack_dir, "gallery/02-insurance-honest-fail/proof_pack", "--require-claim-pass")
-
-    return verify.returncode
+    # The scenario-specific check asserts the exit code AND the reason.
+    run(["bash", "verify.sh", "--installed"], cwd=scenario_dir)
+    return 1  # expected CLI exit confirmed by verify.sh
 
 
 def build_scenario_03(scenario_dir: Path):
@@ -929,7 +924,6 @@ def main():
             write_verify_sh(scenario_dir, "proof_pack", 0)
         elif scenario_id == "02-insurance-honest-fail":
             exit_code = build_scenario_02(scenario_dir)
-            write_verify_sh(scenario_dir, "proof_pack", 1, extra_flags="--require-claim-pass")
         elif scenario_id == "03-tamper-demo":
             exit_code = build_scenario_03(scenario_dir)
             write_verify_sh(scenario_dir, "tampered", 2)
