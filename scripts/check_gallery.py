@@ -25,12 +25,6 @@ ROOT = Path(__file__).parent.parent
 GALLERY = ROOT / "gallery"
 ASSAY_CMD = "assay"
 
-# Flags required per-scenario when verifying.
-# scenario 02 requires --require-claim-pass to enforce exit 1 on claims FAIL.
-SCENARIO_VERIFY_FLAGS: dict[str, list[str]] = {
-    "02-insurance-honest-fail": ["--require-claim-pass"],
-}
-
 REQUIRED_PACK_FILES = [
     "pack_manifest.json",
     "pack_signature.sig",
@@ -57,8 +51,12 @@ def _check_pack_files(pack_dir: Path) -> list[str]:
 
 
 def _check_verify_pack_contract(pack_dir: Path, sid: str, expected_exit: int, verbose: bool) -> bool:
-    extra_flags = SCENARIO_VERIFY_FLAGS.get(sid, [])
-    cmd = [ASSAY_CMD, "verify-pack", str(pack_dir)] + extra_flags
+    if sid == "02-insurance-honest-fail":
+        # Exit 1 alone can also mean that the verifier had insufficient evidence.
+        result = subprocess.run(["bash", "verify.sh", "--installed"], cwd=pack_dir.parent)
+        return expected_exit == 1 and result.returncode == 0
+
+    cmd = [ASSAY_CMD, "verify-pack", str(pack_dir)]
     if verbose:
         print(f"  $ {' '.join(cmd)}")
 
